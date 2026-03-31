@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>One-Tap Public Request - Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="toast"></div>
+  <div class="app-layout">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark">
+          <div class="dot"></div>
+        </div>
+        <div>
+          <div>One-Tap Public Request</div>
+          <div class="brand-subtitle">Personal Safety Dashboard</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="user-greeting">Hello...</span>
+        <button class="btn-ghost" onclick="logout()" style="padding:6px 14px;font-size:13px">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="hero-panel">
+        <div class="hero-copy">
+          <div class="hero-eyebrow">Ready When You Need It</div>
+          <h1>Trigger help fast and keep responders updated live.</h1>
+          <p>
+            One press sends your GPS location, keeps your emergency active on the dashboard, and helps people follow your movement in real time.
+          </p>
+        </div>
+
+        <div class="sos-section">
+          <div class="sos-ring">
+            <button class="sos-btn" id="sos-btn" onclick="activateSOS()">SOS</button>
+          </div>
+          <div class="sos-status" id="sos-status">Press SOS to share your live location with responders.</div>
+          <button class="cancel-btn" id="cancel-btn" onclick="deactivateSOS()">Cancel Emergency</button>
+        </div>
+      </section>
+
+      <div class="card">
+        <h3>
+          <span class="icon">Contacts</span>
+          Emergency Contacts
+          <span class="count-badge" id="contact-count">0 / 3</span>
+        </h3>
+
+        <div class="contact-form" id="contact-form">
+          <div class="form-group">
+            <label>Name</label>
+            <input type="text" id="contact-name" placeholder="Jane Doe" />
+          </div>
+          <div class="form-group">
+            <label>Phone</label>
+            <input type="tel" id="contact-phone" placeholder="+91 99999 00000" />
+          </div>
+          <button class="btn-primary" onclick="addContact()">Add</button>
+        </div>
+
+        <div class="contact-list" id="contact-list">
+          <p style="color:var(--muted);font-size:13px;text-align:center;padding:16px 0">No contacts added yet</p>
+        </div>
+
+        <p class="helper-text">Add up to 3 trusted contacts. They will receive your SOS location by SMS when configured.</p>
+      </div>
+
+      <div class="card">
+        <h3><span class="icon">Info</span> How it works</h3>
+        <p style="font-size:14px;color:var(--muted);line-height:1.7">
+          Press <strong style="color:var(--text)">SOS</strong> to send your current GPS location to the response dashboard.
+          While the alert stays active, your location keeps updating in the background so responders can follow your movement.
+          Tap <em style="color:var(--text)">Cancel Emergency</em> as soon as you are safe.
+        </p>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const toast = document.getElementById('toast');
+    function showToast(msg, type = '') {
+      toast.textContent = msg;
+      toast.className = `show ${type}`;
+      setTimeout(() => {
+        toast.className = '';
+      }, 3500);
+    }
+
+    let sosActive = false;
+    let locationWatchId = null;
+    let locationErrorShown = false;
+
+    function requiresSecureLocation() {
+      const host = location.hostname;
+      return !window.isSecureContext && host !== 'localhost' && host !== '127.0.0.1';
+    }
+
+    function getLocationErrorMessage(err) {
+      if (requiresSecureLocation()) {
+        return 'Accurate GPS on mobile needs HTTPS. Open this site over HTTPS or localhost.';
+      }
+
+      switch (err && err.code) {
+        case 1:
+          return 'Location permission denied. Please allow GPS access in your browser.';
+        case 2:
+          return 'Unable to detect your location. Turn on device location services.';
+        case 3:
+          return 'Location lookup timed out. Move to an open area and try again.';
+        default:
+          return err && err.message ? err.message : 'Unable to get your current location.';
+      }
+    }
+
+    function getCurrentLocation() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation is not supported on this device.'));
+          return;
+        }
+
+        navigator.geolocation.getCurrentPosition(
+          position => resolve(position),
+          error => reject(error),
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+        );
+      });
+    }
+
+    async function init() {
+      try {
+        const response = await fetch('/me');
+        if (!response.ok) {
+          location.href = 'login.html';
+          return;
+        }
+
+        const user = await response.json();
+        if (user.isAdmin) {
+          location.href = 'admin.html';
+          return;
+        }
+
+        document.getElementById('user-greeting').textContent = `Hello, ${user.name.split(' ')[0]}`;
+        if (user.emergency_status === 1) {
+          setSOSActive(true);
+        }
+      } catch {
+        location.href = 'login.html';
+        return;
+      }
+
+      loadContacts();
+    }
+
+    function setSOSActive(active) {
+      sosActive = active;
+      const button = document.getElementById('sos-btn');
+      const status = document.getElementById('sos-status');
+      const cancel = document.getElementById('cancel-btn');
+
+      if (active) {
+        button.classList.add('active');
+        button.disabled = true;
+        button.textContent = 'SOS';
+        status.textContent = 'Emergency Active - Responders Notified';
+        status.className = 'sos-status active';
+        cancel.classList.add('visible');
+        startLocationUpdates();
+        return;
+      }
+
+      button.classList.remove('active');
+      button.disabled = false;
+      button.textContent = 'SOS';
+      status.textContent = 'Press SOS to share your live location with responders.';
+      status.className = 'sos-status';
+      cancel.classList.remove('visible');
+      stopLocationUpdates();
+    }
+
+    async function activateSOS() {
+      const button = document.getElementById('sos-btn');
+      button.disabled = true;
+      button.textContent = 'Locating...';
+
+      try {
+        const position = await getCurrentLocation();
+        const response = await fetch('/activate-sos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude
+          })
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || 'Failed to activate SOS');
+        }
+
+        setSOSActive(true);
+        if (data.warning) {
+          showToast(data.warning, 'error');
+        } else if (data.smsSent > 0) {
+          showToast(`Emergency alert sent. SMS notified ${data.smsSent} contact(s).`, 'success');
+        } else {
+          showToast('Emergency alert sent with your current location.', 'success');
+        }
+      } catch (err) {
+        showToast(getLocationErrorMessage(err), 'error');
+        button.disabled = false;
+        button.textContent = 'SOS';
+      }
+    }
+
+    async function deactivateSOS() {
+      try {
+        const response = await fetch('/deactivate-sos', { method: 'POST' });
+        if (!response.ok) {
+          throw new Error();
+        }
+
+        setSOSActive(false);
+        showToast('Emergency cancelled. Stay safe.', 'success');
+      } catch {
+        showToast('Network error. Try again.', 'error');
+      }
+    }
+
+    function startLocationUpdates() {
+      if (!navigator.geolocation || locationWatchId !== null || !sosActive) {
+        return;
+      }
+
+      locationErrorShown = false;
+      locationWatchId = navigator.geolocation.watchPosition(
+        position => {
+          fetch('/update-location', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude
+            })
+          }).catch(() => {});
+        },
+        error => {
+          if (!locationErrorShown) {
+            showToast(getLocationErrorMessage(error), 'error');
+            locationErrorShown = true;
+          }
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    }
+
+    function stopLocationUpdates() {
+      if (locationWatchId !== null) {
+        navigator.geolocation.clearWatch(locationWatchId);
+        locationWatchId = null;
+      }
+    }
+
+    async function loadContacts() {
+      try {
+        const response = await fetch('/contacts');
+        if (!response.ok) {
+          throw new Error();
+        }
+
+        const contacts = await response.json();
+        const list = document.getElementById('contact-list');
+        const count = document.getElementById('contact-count');
+        count.textContent = `${contacts.length} / 3`;
+
+        if (contacts.length === 0) {
+          list.innerHTML = '<p style="color:var(--muted);font-size:13px;text-align:center;padding:16px 0">No contacts added yet. Add at least one so SMS alerts have somewhere to go.</p>';
+          document.getElementById('contact-form').style.display = 'grid';
+          return;
+        }
+
+        list.innerHTML = contacts.map(contact => `
+          <div class="contact-item">
+            <div class="info">
+              <strong>${contact.name}</strong>
+              <span>${contact.phone}</span>
+            </div>
+            <button class="contact-delete" onclick="deleteContact(${contact.id})">Remove</button>
+          </div>
+        `).join('');
+
+        document.getElementById('contact-form').style.display = contacts.length >= 3 ? 'none' : 'grid';
+      } catch {
+        showToast('Unable to load contacts.', 'error');
+      }
+    }
+
+    async function addContact() {
+      const name = document.getElementById('contact-name').value.trim();
+      const phone = document.getElementById('contact-phone').value.trim();
+
+      if (!name || !phone) {
+        showToast('Name and phone are required.', 'error');
+        return;
+      }
+
+      try {
+        const response = await fetch('/add-contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, phone })
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          showToast(data.error || 'Unable to add contact.', 'error');
+          return;
+        }
+
+        document.getElementById('contact-name').value = '';
+        document.getElementById('contact-phone').value = '';
+        showToast('Contact added.', 'success');
+        loadContacts();
+      } catch {
+        showToast('Unable to add contact.', 'error');
+      }
+    }
+
+    async function deleteContact(id) {
+      try {
+        const response = await fetch(`/delete-contact/${id}`, { method: 'DELETE' });
+        if (!response.ok) {
+          throw new Error();
+        }
+
+        showToast('Contact removed.', 'success');
+        loadContacts();
+      } catch {
+        showToast('Unable to remove contact.', 'error');
+      }
+    }
+
+    async function logout() {
+      await fetch('/logout');
+      location.href = 'index.html';
+    }
+
+    init();
+  </script>
+</body>
+</html>

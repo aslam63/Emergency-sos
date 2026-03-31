@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>One-Tap Public Request - Sign In</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="toast"></div>
+  <div class="auth-page">
+    <div class="auth-backdrop">
+      <div class="auth-orb auth-orb-one"></div>
+      <div class="auth-orb auth-orb-two"></div>
+      <div class="auth-grid"></div>
+    </div>
+
+    <section class="auth-intro">
+      <div class="eyebrow">Emergency Response Network</div>
+      <h1>Stay connected when every second matters.</h1>
+      <p>
+        One-Tap Public Request helps you trigger a live SOS, keep trusted contacts informed, and give responders the location trail they need.
+      </p>
+      <div class="auth-highlights">
+        <div class="highlight-pill">Live location updates</div>
+        <div class="highlight-pill">Fast emergency contact alerts</div>
+        <div class="highlight-pill">Simple responder dashboard</div>
+      </div>
+    </section>
+
+    <div class="auth-card">
+      <div class="logo-wrap">
+        <div class="logo">SOS</div>
+        <span class="logo-tag">One-Tap Access</span>
+      </div>
+      <h2 id="form-title">Sign In</h2>
+      <p class="sub" id="form-sub">Sign in to manage alerts and emergency contacts.</p>
+
+      <div class="auth-note" id="auth-note">
+        Keep your emergency contacts up to date so help can be notified fast.
+      </div>
+
+      <form id="auth-form">
+        <div class="form-group" id="name-group" style="display:none">
+          <label>Full Name</label>
+          <input type="text" id="name" placeholder="Jane Doe" />
+        </div>
+        <div class="form-group">
+          <label>Email</label>
+          <input type="email" id="email" placeholder="you@example.com" required />
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="password" placeholder="Enter your password" required />
+        </div>
+        <button type="submit" class="btn-primary" id="submit-btn">Sign In</button>
+      </form>
+
+      <div class="auth-footer" id="auth-footer">
+        No account? <a href="#" id="toggle-link">Create one</a>
+      </div>
+      <div class="auth-footer" style="margin-top:8px">
+        <a href="index.html">Back to home</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const mode = params.get('mode') || 'login';
+
+    let isRegister = mode === 'register';
+    const isAdmin = mode === 'admin';
+
+    const toast = document.getElementById('toast');
+    function showToast(msg, type = '') {
+      toast.textContent = msg;
+      toast.className = `show ${type}`;
+      setTimeout(() => {
+        toast.className = '';
+      }, 3000);
+    }
+
+    function setMode(reg) {
+      isRegister = reg;
+      const note = document.getElementById('auth-note');
+      document.getElementById('form-title').textContent = isAdmin ? 'Admin Login' : (reg ? 'Create Account' : 'Sign In');
+      document.getElementById('form-sub').textContent = reg
+        ? 'Create your account to send SOS alerts quickly.'
+        : (isAdmin ? 'Responder access only.' : 'Sign in to manage alerts and emergency contacts.');
+      note.textContent = isAdmin
+        ? 'Use responder credentials to monitor live SOS activity.'
+        : (reg
+          ? 'Use a real phone number for contacts so SMS alerts can reach them.'
+          : 'Keep your emergency contacts up to date so help can be notified fast.');
+      document.getElementById('name-group').style.display = reg ? 'block' : 'none';
+      document.getElementById('submit-btn').textContent = isAdmin ? 'Enter Dashboard' : (reg ? 'Create Account' : 'Sign In');
+      document.getElementById('auth-footer').style.display = isAdmin ? 'none' : 'block';
+    }
+
+    setMode(isRegister);
+
+    document.getElementById('toggle-link')?.addEventListener('click', event => {
+      event.preventDefault();
+      setMode(!isRegister);
+    });
+
+    document.getElementById('auth-form').addEventListener('submit', async event => {
+      event.preventDefault();
+
+      const button = document.getElementById('submit-btn');
+      button.disabled = true;
+      button.textContent = 'Please wait...';
+
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+
+      try {
+        if (isRegister) {
+          const name = document.getElementById('name').value.trim();
+          const response = await fetch('/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, email, password })
+          });
+
+          const data = await response.json();
+          if (!response.ok) {
+            showToast(data.error || 'Unable to register', 'error');
+            return;
+          }
+
+          showToast('Account created. You can sign in now.', 'success');
+          setMode(false);
+        } else {
+          const response = await fetch('/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password })
+          });
+
+          const data = await response.json();
+          if (!response.ok) {
+            showToast(data.error || 'Unable to sign in', 'error');
+            return;
+          }
+
+          location.href = data.role === 'admin' ? 'admin.html' : 'dashboard.html';
+        }
+      } catch {
+        showToast('Network error. Try again.', 'error');
+      } finally {
+        button.disabled = false;
+        setMode(isRegister);
+      }
+    });
+  </script>
+</body>
+</html>

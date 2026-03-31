@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SafeAlert - Admin Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body { height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="toast"></div>
+
+  <div class="admin-layout">
+    <header class="admin-header">
+      <div class="admin-header-left">
+        <div class="brand-mark">
+          <div class="dot"></div>
+        </div>
+        <div>
+          <h1>One-Tap Public Request</h1>
+          <div class="brand-subtitle">Live Command Dashboard</div>
+        </div>
+      </div>
+      <div class="admin-stats">
+        <button class="stat-chip stat-action danger active" id="option-active" onclick="activateOption('active')">
+          <strong id="stat-active">0</strong> Active SOS
+        </button>
+        <button class="stat-chip stat-action" id="option-users" onclick="activateOption('users')">
+          <strong id="stat-users">0</strong> Users
+        </button>
+        <button class="stat-chip stat-action" id="option-alerts" onclick="activateOption('alerts')">
+          <strong id="stat-total">0</strong> Total Alerts
+        </button>
+        <button class="btn-ghost" onclick="logout()" style="padding:6px 14px;font-size:13px;">Sign Out</button>
+      </div>
+    </header>
+
+    <section class="admin-hero">
+      <div class="admin-hero-copy">
+        <div class="hero-eyebrow">Responder Overview</div>
+        <h2>Monitor live incidents, track movements, and respond with confidence.</h2>
+        <p>
+          This dashboard gives responders a real-time picture of active SOS alerts, location updates, and recent emergency activity across the network.
+        </p>
+      </div>
+      <div class="admin-hero-summary">
+        <div class="summary-card">
+          <span>Coverage</span>
+          <strong>Live map and activity feed</strong>
+        </div>
+        <div class="summary-card">
+          <span>Refresh cycle</span>
+          <strong>Every 10 seconds</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="admin-body admin-shell">
+      <section class="admin-map-wrap">
+        <div class="map-header">
+          <div>
+            <div class="map-title">Emergency map</div>
+            <div class="map-subtitle">Active SOS signals appear here with live coordinates.</div>
+          </div>
+          <div class="live-badge">
+            <div class="live-dot"></div>
+            LIVE
+          </div>
+        </div>
+        <div id="map"></div>
+      </section>
+
+      <aside class="admin-panel">
+        <div class="panel-tabs">
+          <button class="tab-btn active" id="tab-btn-emergencies" onclick="switchTab('emergencies', this)">Active</button>
+          <button class="tab-btn" id="tab-btn-users" onclick="switchTab('users', this)">Users</button>
+          <button class="tab-btn" id="tab-btn-log" onclick="switchTab('log', this)">Log</button>
+        </div>
+
+        <div class="tab-content active" id="tab-emergencies">
+          <div id="emergency-list">
+            <div class="no-data">No active emergencies<br><span style="font-size:11px">Polling every 10 seconds...</span></div>
+          </div>
+        </div>
+
+        <div class="tab-content" id="tab-users">
+          <div id="user-list">
+            <div class="no-data">Loading users...</div>
+          </div>
+        </div>
+
+        <div class="tab-content" id="tab-log">
+          <div id="log-list">
+            <div class="no-data">Loading log...</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const toast = document.getElementById('toast');
+    const emergencyList = document.getElementById('emergency-list');
+    const userList = document.getElementById('user-list');
+    const logList = document.getElementById('log-list');
+    const markers = {};
+    let hasCenteredOnAlerts = false;
+
+    function showToast(message, type = '') {
+      toast.textContent = message;
+      toast.className = `show ${type}`;
+      setTimeout(() => {
+        toast.className = '';
+      }, 3000);
+    }
+
+    async function ensureAdminSession() {
+      try {
+        const response = await fetch('/me');
+        if (!response.ok) {
+          location.href = 'login.html';
+          return false;
+        }
+
+        const data = await response.json();
+        if (!data.isAdmin) {
+          location.href = 'login.html';
+          return false;
+        }
+
+        return true;
+      } catch {
+        location.href = 'login.html';
+        return false;
+      }
+    }
+
+    const map = L.map('map').setView([20.5937, 78.9629], 5);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    const redIcon = L.divIcon({
+      className: '',
+      html: `<div style="
+        width:36px;
+        height:36px;
+        background:radial-gradient(circle at 35% 30%, #ff9b71 0%, #e63946 50%, #c1121f 100%);
+        border-radius:50%;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        font-size:14px;
+        font-weight:700;
+        color:#fff;
+        border:3px solid rgba(255,255,255,0.12);
+        box-shadow:0 0 0 6px rgba(230,57,70,0.3);
+        animation:sos-pulse 1.5s ease-in-out infinite;
+      ">SOS</div>`,
+      iconSize: [36, 36],
+      iconAnchor: [18, 18],
+      popupAnchor: [0, -20]
+    });
+
+    const pulseStyle = document.createElement('style');
+    pulseStyle.textContent = '@keyframes sos-pulse { 0%,100% { box-shadow:0 0 0 6px rgba(230,57,70,0.3); } 50% { box-shadow:0 0 0 14px rgba(230,57,70,0); } }';
+    document.head.appendChild(pulseStyle);
+
+    function timeAgo(dateStr) {
+      const diff = Math.floor((Date.now() - new Date(`${dateStr} UTC`)) / 1000);
+      if (diff < 60) return `${Math.max(diff, 0)}s ago`;
+      if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+      return `${Math.floor(diff / 3600)}h ago`;
+    }
+
+    function handleAdminFetchFailure(response) {
+      if (response.status === 401 || response.status === 403) {
+        location.href = 'login.html';
+        return true;
+      }
+      return false;
+    }
+
+    function renderEmergencyList(data) {
+      if (data.length === 0) {
+        emergencyList.innerHTML = '<div class="no-data">No active emergencies<br><span style="font-size:11px">Polling every 10 seconds...</span></div>';
+        return;
+      }
+
+      emergencyList.innerHTML = data.map(user => `
+        <div class="emergency-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+            <div class="user-name">${user.name}</div>
+            <button class="locate-btn" onclick="flyTo(${user.latitude}, ${user.longitude})">Locate</button>
+          </div>
+          <div class="coords">${user.latitude.toFixed(5)}, ${user.longitude.toFixed(5)}</div>
+          <div class="time-ago">Updated ${timeAgo(user.last_updated)}</div>
+        </div>
+      `).join('');
+    }
+
+    function syncMarkers(data) {
+      const currentIds = new Set(data.map(user => user.id));
+
+      Object.keys(markers).forEach(id => {
+        if (!currentIds.has(Number(id))) {
+          map.removeLayer(markers[id]);
+          delete markers[id];
+        }
+      });
+
+      data.forEach(user => {
+        const latLng = [user.latitude, user.longitude];
+        const popupContent = `<strong>${user.name}</strong><br><small>${user.latitude.toFixed(4)}, ${user.longitude.toFixed(4)}</small>`;
+
+        if (markers[user.id]) {
+          markers[user.id].setLatLng(latLng).setPopupContent(popupContent);
+          return;
+        }
+
+        markers[user.id] = L.marker(latLng, { icon: redIcon })
+          .addTo(map)
+          .bindPopup(popupContent);
+      });
+
+      if (data.length > 0 && (!hasCenteredOnAlerts || data.length === 1)) {
+        const bounds = L.latLngBounds(data.map(user => [user.latitude, user.longitude]));
+        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
+        hasCenteredOnAlerts = true;
+      }
+
+      if (data.length === 0) {
+        hasCenteredOnAlerts = false;
+      }
+    }
+
+    async function fetchEmergencies() {
+      try {
+        const response = await fetch('/admin/emergencies');
+        if (!response.ok) {
+          handleAdminFetchFailure(response);
+          return;
+        }
+
+        const data = await response.json();
+        syncMarkers(data);
+        renderEmergencyList(data);
+      } catch {
+        showToast('Unable to refresh emergencies right now.', 'error');
+      }
+    }
+
+    async function fetchStats() {
+      try {
+        const response = await fetch('/admin/stats');
+        if (!response.ok) {
+          handleAdminFetchFailure(response);
+          return;
+        }
+
+        const data = await response.json();
+        document.getElementById('stat-active').textContent = data.activeEmergencies;
+        document.getElementById('stat-users').textContent = data.totalUsers;
+        document.getElementById('stat-total').textContent = data.totalActivations;
+      } catch {
+        showToast('Unable to refresh admin stats right now.', 'error');
+      }
+    }
+
+    async function fetchUsers() {
+      try {
+        const response = await fetch('/admin/users');
+        if (!response.ok) {
+          handleAdminFetchFailure(response);
+          return;
+        }
+
+        const data = await response.json();
+        if (data.length === 0) {
+          userList.innerHTML = '<div class="no-data">No users registered yet</div>';
+          return;
+        }
+
+        userList.innerHTML = data.map(user => `
+          <div class="user-card">
+            <div class="user-card-top">
+              <div>
+                <div class="user-name">${user.name}</div>
+                <div class="user-email">${user.email}</div>
+              </div>
+              <span class="user-badge ${user.emergency_status === 1 ? 'active' : ''}">
+                ${user.emergency_status === 1 ? 'Active SOS' : 'Safe'}
+              </span>
+            </div>
+            <div class="user-meta">
+              <span>${user.contact_count} contact(s)</span>
+              <span>${user.last_updated ? `Last update ${timeAgo(user.last_updated)}` : 'No live location yet'}</span>
+            </div>
+          </div>
+        `).join('');
+      } catch {
+        userList.innerHTML = '<div class="no-data">Unable to load users right now</div>';
+      }
+    }
+
+    async function fetchLog() {
+      try {
+        const response = await fetch('/admin/log');
+        if (!response.ok) {
+          handleAdminFetchFailure(response);
+          return;
+        }
+
+        const data = await response.json();
+        if (data.length === 0) {
+          logList.innerHTML = '<div class="no-data">No activity yet</div>';
+          return;
+        }
+
+        logList.innerHTML = data.map(entry => `
+          <div class="log-item">
+            <span class="log-action ${entry.action}">${entry.action}</span>
+            <div class="log-details">
+              <div class="name">${entry.user_name}</div>
+              <div class="meta">
+                ${entry.latitude !== null && entry.longitude !== null ? `${entry.latitude.toFixed(4)}, ${entry.longitude.toFixed(4)} | ` : ''}
+                ${new Date(`${entry.timestamp} UTC`).toLocaleString()}
+              </div>
+            </div>
+          </div>
+        `).join('');
+      } catch {
+        logList.innerHTML = '<div class="no-data">Unable to load activity log</div>';
+      }
+    }
+
+    function flyTo(lat, lng) {
+      map.flyTo([lat, lng], 14, { animate: true, duration: 1.2 });
+    }
+
+    function activateOption(option) {
+      document.querySelectorAll('.stat-action').forEach(button => button.classList.remove('active'));
+
+      if (option === 'active') {
+        document.getElementById('option-active').classList.add('active');
+        switchTab('emergencies', document.getElementById('tab-btn-emergencies'));
+        return;
+      }
+
+      if (option === 'users') {
+        document.getElementById('option-users').classList.add('active');
+        switchTab('users', document.getElementById('tab-btn-users'));
+        fetchUsers();
+        return;
+      }
+
+      document.getElementById('option-alerts').classList.add('active');
+      switchTab('log', document.getElementById('tab-btn-log'));
+      fetchLog();
+    }
+
+    function switchTab(tab, btn) {
+      document.querySelectorAll('.tab-btn').forEach(button => button.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(`tab-${tab}`).classList.add('active');
+
+      if (tab === 'log') {
+        fetchLog();
+      }
+
+      if (tab === 'users') {
+        fetchUsers();
+      }
+    }
+
+    async function logout() {
+      await fetch('/logout');
+      location.href = 'index.html';
+    }
+
+    async function init() {
+      const isAdmin = await ensureAdminSession();
+      if (!isAdmin) return;
+
+      await Promise.all([fetchEmergencies(), fetchStats(), fetchLog(), fetchUsers()]);
+      setInterval(() => {
+        fetchEmergencies();
+        fetchStats();
+      }, 10000);
+    }
+
+    init();
+  </script>
+</body>
+</html>
